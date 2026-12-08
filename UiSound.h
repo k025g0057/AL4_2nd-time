@@ -14,7 +14,7 @@ inline void PlayUiConfirmSound() {
 }
 inline void PlayCoinPickupSound() {
 	static const auto soundHandle = KamataEngine::Audio::GetInstance()->LoadWave("ui_sounds/coin_pickup.wav");
-	KamataEngine::Audio::GetInstance()->PlayWave(soundHandle, false, 0.5f);
+	KamataEngine::Audio::GetInstance()->PlayWave(soundHandle, false, 0.2f);
 }
 
 inline void PlayItemPurchaseSound() {

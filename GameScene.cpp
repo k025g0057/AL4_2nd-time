@@ -2522,7 +2522,8 @@ void GameScene::UpdateAramShop() {
 
 void GameScene::TryFireAramProjectile() {
 	constexpr float kNormalAttackInterval = 1.0f / 4.0f;
-	if (!player_ || !aramProjectileModel_ || aramNormalAttackCooldown_ > 0.0f ||
+	if (!player_ || !aramProjectileModel_ || aramSkillPending_ || player_->IsTopDownSkillAnimating() ||
+		aramNormalAttackCooldown_ > 0.0f ||
 		!Input::GetInstance()->IsPressMouse(0)) {
 		return;
 	}
