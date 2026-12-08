@@ -19,6 +19,25 @@
 
 using namespace KamataEngine;
 
+namespace {
+bool GetMouseNdc(Vector2& ndc) {
+	const HWND window = WinApp::GetInstance()->GetHwnd();
+	RECT clientRect{};
+	if (!window || !GetClientRect(window, &clientRect)) {
+		return false;
+	}
+	const float width = static_cast<float>(clientRect.right - clientRect.left);
+	const float height = static_cast<float>(clientRect.bottom - clientRect.top);
+	if (width <= 0.0f || height <= 0.0f) {
+		return false;
+	}
+	const Vector2 mouse = Input::GetInstance()->GetMousePosition();
+	ndc.x = 2.0f * mouse.x / width - 1.0f;
+	ndc.y = 1.0f - 2.0f * mouse.y / height;
+	return true;
+}
+} // namespace
+
 // X軸・Y軸の両方の回転に対応したアフィン行列計算
 Matrix4x4 MakeAffineMatrix(const KamataEngine::Vector3& scale, const KamataEngine::Vector3& rotate, const KamataEngine::Vector3& translate) {
 	// X軸の回転
@@ -2294,23 +2313,17 @@ void GameScene::UpdateAramPlayerAim() {
 	if (!player_) {
 		return;
 	}
-
-	const float screenWidth = static_cast<float>(DirectXCommon::GetInstance()->GetBackBufferWidth());
-	const float screenHeight = static_cast<float>(DirectXCommon::GetInstance()->GetBackBufferHeight());
-	if (screenWidth <= 0.0f || screenHeight <= 0.0f) {
+	Vector2 mouseNdc{};
+	if (!GetMouseNdc(mouseNdc)) {
 		return;
 	}
-
-	const Vector2 mouse = Input::GetInstance()->GetMousePosition();
-	const float ndcX = 2.0f * mouse.x / screenWidth - 1.0f;
-	const float ndcY = 1.0f - 2.0f * mouse.y / screenHeight;
 	const float tanHalfFovY = std::tan(camera_.fovAngleY * 0.5f);
 	const float pitchSin = std::sin(camera_.rotation_.x);
 	const float pitchCos = std::cos(camera_.rotation_.x);
 	const Vector3 rayDirection{
-		ndcX * tanHalfFovY * camera_.aspectRatio,
-		ndcY * tanHalfFovY * pitchCos - pitchSin,
-		ndcY * tanHalfFovY * pitchSin + pitchCos};
+		mouseNdc.x * tanHalfFovY * camera_.aspectRatio,
+		mouseNdc.y * tanHalfFovY * pitchCos - pitchSin,
+		mouseNdc.y * tanHalfFovY * pitchSin + pitchCos};
 	if (rayDirection.y >= -0.001f) {
 		return;
 	}
@@ -2322,21 +2335,17 @@ void GameScene::UpdateAramPlayerAim() {
 }
 
 bool GameScene::GetAramMouseGroundTarget(Vector3& target) const {
-	const float screenWidth = static_cast<float>(DirectXCommon::GetInstance()->GetBackBufferWidth());
-	const float screenHeight = static_cast<float>(DirectXCommon::GetInstance()->GetBackBufferHeight());
-	if (screenWidth <= 0.0f || screenHeight <= 0.0f) {
+	Vector2 mouseNdc{};
+	if (!GetMouseNdc(mouseNdc)) {
 		return false;
 	}
-	const Vector2 mouse = Input::GetInstance()->GetMousePosition();
-	const float ndcX = 2.0f * mouse.x / screenWidth - 1.0f;
-	const float ndcY = 1.0f - 2.0f * mouse.y / screenHeight;
 	const float tanHalfFovY = std::tan(camera_.fovAngleY * 0.5f);
 	const float pitchSin = std::sin(camera_.rotation_.x);
 	const float pitchCos = std::cos(camera_.rotation_.x);
 	const Vector3 rayDirection{
-		ndcX * tanHalfFovY * camera_.aspectRatio,
-		ndcY * tanHalfFovY * pitchCos - pitchSin,
-		ndcY * tanHalfFovY * pitchSin + pitchCos};
+		mouseNdc.x * tanHalfFovY * camera_.aspectRatio,
+		mouseNdc.y * tanHalfFovY * pitchCos - pitchSin,
+		mouseNdc.y * tanHalfFovY * pitchSin + pitchCos};
 	if (rayDirection.y >= -0.001f) {
 		return false;
 	}
@@ -2529,22 +2538,17 @@ void GameScene::TryFireAramProjectile() {
 		return;
 	}
 
-	const float screenWidth = static_cast<float>(DirectXCommon::GetInstance()->GetBackBufferWidth());
-	const float screenHeight = static_cast<float>(DirectXCommon::GetInstance()->GetBackBufferHeight());
-	if (screenWidth <= 0.0f || screenHeight <= 0.0f) {
+	Vector2 mouseNdc{};
+	if (!GetMouseNdc(mouseNdc)) {
 		return;
 	}
-
-	const Vector2 mouse = Input::GetInstance()->GetMousePosition();
-	const float ndcX = 2.0f * mouse.x / screenWidth - 1.0f;
-	const float ndcY = 1.0f - 2.0f * mouse.y / screenHeight;
 	const float tanHalfFovY = std::tan(camera_.fovAngleY * 0.5f);
 	const float pitchSin = std::sin(camera_.rotation_.x);
 	const float pitchCos = std::cos(camera_.rotation_.x);
 	const Vector3 rayDirection{
-		ndcX * tanHalfFovY * camera_.aspectRatio,
-		ndcY * tanHalfFovY * pitchCos - pitchSin,
-		ndcY * tanHalfFovY * pitchSin + pitchCos};
+		mouseNdc.x * tanHalfFovY * camera_.aspectRatio,
+		mouseNdc.y * tanHalfFovY * pitchCos - pitchSin,
+		mouseNdc.y * tanHalfFovY * pitchSin + pitchCos};
 	if (rayDirection.y >= -0.001f) {
 		return;
 	}
