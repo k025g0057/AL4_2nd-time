@@ -1311,7 +1311,6 @@ void GameScene::UpdateAramSolo() {
 		return;
 	}
 	if (!gateCinematicActive) {
-		TryFireAramProjectile();
 		if (Input::GetInstance()->TriggerKey(DIK_Q)) {
 			UseAramSkill(0);
 		}
@@ -1321,6 +1320,8 @@ void GameScene::UpdateAramSolo() {
 		if (Input::GetInstance()->TriggerKey(DIK_R)) {
 			UseAramSkill(2);
 		}
+		// E/Rの起動フレームにもスキル状態を先に反映し、そのフレームの通常弾を止める。
+		TryFireAramProjectile();
 	}
 
 	UpdateAramFlowField();
