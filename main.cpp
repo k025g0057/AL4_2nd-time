@@ -87,11 +87,13 @@ void ChangeScene()
 		}
 
 		else if (gameScene->IsReloadRequested()) {
+			const bool resumeFromShop = gameScene->IsShopRestartRequested();
+			const GameScene::ShopCheckpoint shopCheckpoint = gameScene->GetShopCheckpoint();
 			// シーンリロード（古いゲームシーンを消して、新しく作り直す）
 			delete gameScene;
 			gameScene = nullptr;
 			gameScene = new GameScene();
-			gameScene->Initialize(stageManager);
+			gameScene->Initialize(stageManager, resumeFromShop ? &shopCheckpoint : nullptr);
 		}
 		break;
 	}
@@ -126,7 +128,7 @@ void DrawScene()
 int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 
 	// エンジンの初期化
-	KamataEngine::Initialize(L"LE2C_24_ハヤシ_テルト_ハンマーだけで");
+	KamataEngine::Initialize(L"LE2C_24_ハヤシ_テルト_やっぱハンマー");
 #ifdef USE_IMGUI
 	// Use a Japanese Mincho font consistently for ImGui text across the game.
 	char windowsDirectory[MAX_PATH] = {};

@@ -2,6 +2,7 @@
 #include "KamataEngine.h"
 #include"Collision.h"
 #include"Easing.h"
+#include <vector>
 
 // KamataEngine:: を省略できるようにする
 using namespace KamataEngine;
@@ -35,7 +36,7 @@ public:
 		bool isCeilingHit = false; // 天井衝突フラグ
 		bool isLanding = false;    // 着地フラグ
 		bool isWallHit = false;    // 壁接触フラグ
-		Vector3 velocity;          // 移動量
+		Vector3 velocity{};        // 移動量
 	};
 
 	
@@ -52,12 +53,39 @@ public:
 	/// </summary>
 	void Update();
 	void SetControlsLocked(bool locked) { controlsLocked_ = locked; }
+	void SetTopDownMoveSpeedMultiplier(float multiplier) { topDownMoveSpeedMultiplier_ = multiplier; }
 
 	/// <summary>
 	/// 移動入力処理
 	/// </summary>
 	void Move();
 	void SetAutoRunSpeed(float speed) { autoRunSpeed_ = speed; }
+	void SetTopDownGroundMode(float groundY) {
+		topDownGroundMode_ = true;
+		topDownGroundY_ = groundY;
+		worldTransform_.translation_.y = groundY;
+		velocity_.y = 0.0f;
+		onGround_ = true;
+	}
+	void SetTopDownPosition(const KamataEngine::Vector3& position);
+	void SetTopDownAimTarget(float x, float z) {
+		topDownAimTarget_ = {x, topDownGroundY_, z};
+		hasTopDownAimTarget_ = true;
+	}
+	void SetTopDownObstacles(const std::vector<AABB>* obstacles) { topDownObstacles_ = obstacles; }
+	void SetTopDownAttackReachBonus(float bonus) { topDownAttackReachBonus_ = bonus > 0.0f ? bonus : 0.0f; }
+	void ActivateTopDownShield(int frames) { if (frames > damageInvulnerabilityFrames_) { damageInvulnerabilityFrames_ = frames; } }
+	void StartTopDownSkillAnimation(int skillIndex, const KamataEngine::Vector3& target) {
+		if (skillIndex == 1 || skillIndex == 2) {
+			topDownSkillAnimationIndex_ = skillIndex;
+			topDownSkillAnimationFrames_ = skillIndex == 2 ? 132 : 96;
+			topDownSkillTarget_ = target;
+		}
+	}
+	bool IsTopDownSkillAnimating() const { return topDownSkillAnimationFrames_ > 0; }
+	void StartTopDownNormalAttack() {
+		if (topDownSkillAnimationFrames_ <= 0 && topDownNormalAttackFrames_ <= 0) { topDownNormalAttackFrames_ = kNormalAttackAnimationFrames; }
+	}
 
 	/// <summary>
 	/// 描画
@@ -98,6 +126,10 @@ public:
 
 		 bool IsDead() const { return isDead_; }
 		 int GetHP() const { return hp_; }
+	void RestoreOneHP() { if (hp_ < maxHP_) { ++hp_; } }
+	void IncreaseMaxHP(int amount = 1) { maxHP_ += amount; hp_ += amount; }
+	void SetCurrentHP(int hp) { hp_ = hp < 0 ? 0 : (hp > maxHP_ ? maxHP_ : hp); }
+	int GetCurrentMaxHP() const { return maxHP_; }
 		 static constexpr int GetMaxHP() { return kMaxHP; }
 
 		 bool IsAttack() const { return IsSpinAttacking(); }
@@ -162,6 +194,16 @@ public:
 	float walkAnimationTime_ = 0.0f;
 	float autoRunSpeed_ = 0.0f; // 画面端でカメラに追いつく速度
 	bool controlsLocked_ = false;
+	bool topDownGroundMode_ = false;
+	KamataEngine::Vector3 topDownAimTarget_{};
+	bool hasTopDownAimTarget_ = false;
+	float topDownGroundY_ = 0.0f;
+	const std::vector<AABB>* topDownObstacles_ = nullptr;
+	float topDownAttackReachBonus_ = 0.0f;
+	int topDownSkillAnimationFrames_ = 0;
+	int topDownNormalAttackFrames_ = 0;
+	int topDownSkillAnimationIndex_ = 1;
+	KamataEngine::Vector3 topDownSkillTarget_{};
 	bool scrollPushActive_ = false; // 今フレームにスクロールから押されているか
 
 	static inline const float kWidth = 3.0f;
@@ -180,6 +222,7 @@ public:
 
 	// 最大速度の制限
 	static inline const float kLimitVelocity = 0.58f;
+	float topDownMoveSpeedMultiplier_ = 1.0f;
 	static inline const float kBossHitKnockbackSpeed = 2.0f;
 	static inline const float kBossHitKnockbackUpSpeed = 1.2f;
 	static inline constexpr float kDodgeCooldownDuration = 5.0f;
@@ -203,13 +246,11 @@ public:
 	bool knockbackRequest_ = false;
 	bool bossHitKnockback_ = false;
 
-	float turnFirstRotationY_ = 0.0f; // 振り向き開始時の角度
-	float turnTimer_ = 0.0f;          // 振り向きの経過時間(0.0〜1.0)
+	float targetRotationY_ = 1.57079632679f; // 移動方向に合わせた目標の向き
 	float spinStartRotationZ_ = 0.0f; // 回転攻撃開始時のZ回転
 
-	// 振り向きにかける時間（スライドの設定に合わせて調整してください）
-	// 例: 0.1f なら約6フレームで振り向き完了
-	static inline const float kTurnSpeed = 0.1f;
+	// 1フレームあたりの振り向き角度（ラジアン）
+	static inline constexpr float kTurnSpeed = 0.12f;
 
 	bool onGround_ = true; // 地面にいるかどうかのフラグ
 
@@ -231,6 +272,7 @@ public:
 
 	bool isDead_ = false;
 	static inline constexpr int kMaxHP = 3;
+	int maxHP_ = kMaxHP;
 	int hp_ = kMaxHP;
 	int damageInvulnerabilityFrames_ = 0;
 	static inline constexpr int kDamageInvulnerabilityDuration = 60;
@@ -254,6 +296,7 @@ public:
 	static inline const float kScrollPushScreenX = -0.95f;
 	static inline const float kScrollCatchUpRate = 0.1f;
 	static inline constexpr uint32_t kHammerAttackDuration = 36;
+	static inline constexpr int kNormalAttackAnimationFrames = 30;
 
 	// 攻撃ギミックの経過時間カウンターを追加
 	uint32_t attackParameter_ = 0;

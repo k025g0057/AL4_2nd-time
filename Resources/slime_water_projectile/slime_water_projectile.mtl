@@ -1,0 +1,27 @@
+newmtl WaterMid
+Ns 140
+Ka 0.025 0.16 0.23
+Kd 0.05 0.55 0.76
+Ks 0.55 0.75 0.82
+illum 2
+
+newmtl WaterDeep
+Ns 110
+Ka 0.015 0.06 0.17
+Kd 0.025 0.24 0.52
+Ks 0.42 0.60 0.76
+illum 2
+
+newmtl WaterLight
+Ns 180
+Ka 0.08 0.28 0.34
+Kd 0.22 0.88 0.91
+Ks 0.75 0.90 0.95
+illum 2
+
+newmtl WaterFoam
+Ns 220
+Ka 0.50 0.70 0.72
+Kd 0.82 0.97 0.97
+Ks 0.90 0.98 1.00
+illum 2

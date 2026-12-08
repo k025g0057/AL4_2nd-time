@@ -39,6 +39,8 @@ public:
 	};
 
 	void SetMovableArea(const Rect& movableArea) { movableArea_ = movableArea; }
+	void SetHorizontalFollowEnabled(bool enabled) { followHorizontal_ = enabled; }
+	void SetFollowBounds(const Rect& bounds) { followBounds_ = bounds; hasFollowBounds_ = true; }
 
 	// 強制スクロールの速度（ワールド座標 / フレーム）
 	void SetScrollSpeed(float speed) { scrollSpeed_ = speed; }
@@ -54,7 +56,10 @@ private:
 	// --- スライド：追従対象となるプレイヤーのポインタ ---
 	Player* target_ = nullptr;
 	//追従対象とカメラの座標の差（オフセット） ---
-	KamataEngine::Vector3 targetOffset_ = {0.0f, 23.0f, -70.0f};
+	// Playerを中心に、上空かつZ方向から斜めに見下ろす。
+	KamataEngine::Vector3 targetOffset_ = {0.0f, 52.0f, -60.0f};
+	float fixedCameraX_ = 0.0f;
+	bool followHorizontal_ = true;
 
 	KamataEngine::Vector3 targetPos_ = {0.0f, 0.0f, 0.0f};
 
@@ -63,6 +68,8 @@ private:
 	// 目的地となる座標を追加
 	//  --- カメラの移動範囲制限 ---
 	Rect movableArea_ = {-50.0f, 348.0f, -100.0f, 100.0f};
+	Rect followBounds_{};
+	bool hasFollowBounds_ = false;
 
 	// 速度掛け率
 	static inline const float kVelocityBias = 20.0f;

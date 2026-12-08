@@ -3,6 +3,8 @@
 #include <vector>
 #include <list>
 #include <memory>
+#include <cstddef>
+#include <string>
 #include "Player.h"
 #include"MapChipField.h"
 #include "CameraController.h"
@@ -24,6 +26,21 @@ class StageManager;
 
 class GameScene {
 public:
+	struct ShopCheckpoint {
+		bool available = false;
+		int gold = 0;
+		int skillUpgradeLevels[3] = {};
+		int cooldownReductionLevel = 0;
+		int maxHpUpgradeLevel = 0;
+		int moveSpeedUpgradeLevel = 0;
+		int moveSpeedSmallUpgradeLevel = 0;
+		int level = 1;
+		int experience = 0;
+		int maxHp = Player::GetMaxHP();
+		int hp = Player::GetMaxHP();
+		int stageNumber = 1;
+	};
+
 	void Initialize();
 	void Update();
 	void Draw();
@@ -39,6 +56,7 @@ public:
 	KamataEngine::Model* modelMap_ = nullptr;
 	KamataEngine::Model* modelGround_ = nullptr;
 	KamataEngine::Model* modelDirtBlock_ = nullptr;
+	KamataEngine::Model* aramLaneModel_ = nullptr;
 	KamataEngine::Model* modelPlayer_ = nullptr;
 	KamataEngine::Model* modelPlayerBody_ = nullptr;
 	KamataEngine::Model* modelPlayerLeftLeg_ = nullptr;
@@ -83,10 +101,74 @@ public:
 
 	bool IsReloadRequested() const { return reloadRequested_; }
 	
-	void Initialize(StageManager* stageDataManager);
+	void Initialize(StageManager* stageDataManager, const ShopCheckpoint* shopCheckpoint = nullptr);
+	bool IsShopRestartRequested() const { return shopRestartRequested_; }
+	ShopCheckpoint GetShopCheckpoint() const;
 
 private:
+	// 斜め見下ろしカメラを確認するためのプレイヤー単独表示モード。
+	static inline constexpr bool kCameraOnlyView = true;
+	enum class AramGateCinematicState { kIdle, kMovingToGate, kOpening, kReturningToPlayer };
+	struct AramXpOrb {
+		KamataEngine::WorldTransform worldTransform;
+		KamataEngine::ObjectColor objectColor;
+		float age = 0.0f;
+	};
+	struct AramProjectile {
+		KamataEngine::WorldTransform worldTransform;
+		KamataEngine::ObjectColor objectColor;
+		KamataEngine::Vector3 direction{};
+		float remainingDistance = 0.0f;
+	};
+	struct AramBossProjectile {
+		KamataEngine::WorldTransform worldTransform;
+		KamataEngine::ObjectColor objectColor;
+		KamataEngine::Vector2 direction{};
+		float age = 0.0f;
+		bool isSlimeProjectile = false;
+	};
+	struct AramObstacle {
+		KamataEngine::WorldTransform worldTransform;
+		KamataEngine::ObjectColor objectColor;
+		bool isRock = true;
+	};
+	struct AramShopFloorTile {
+		KamataEngine::WorldTransform worldTransform;
+		KamataEngine::ObjectColor objectColor;
+	};
+
 	void ChangePhase();
+	void UpdateAramSolo();
+	void DrawAramSolo();
+	void SpawnStageOneEnemies();
+	void SpawnStageTwoEnemies();
+	void StartAramStageTwo();
+	void StartAramBossStage();
+	void UpdateAramBoss();
+	void DamageAramBoss(int damage, const KamataEngine::Vector3& hitPosition);
+	void CompleteAramBossPattern();
+	void SpawnAramBossVolley();
+	void UpdateAramBossProjectiles();
+	void CreateAramObstacles();
+	void CreateAramShopFloor();
+	void UpdateAramGate();
+	void UpdateAramFlowField();
+	void UpdateAramPlayerAim();
+	bool GetAramMouseGroundTarget(KamataEngine::Vector3& target) const;
+	void UseAramSkill(int skillIndex);
+	void ResolveAramAreaSkill(int skillIndex, const KamataEngine::Vector3& target, float radius);
+	void UpdateAramShop();
+	void DrawAramShop();
+	void DrawAramText(const std::string& text, float x, float y, float scale = 1.0f);
+	bool IsPlayerNearAramShop() const;
+	void StartAramGateCinematic();
+	void UpdateAramGateCamera();
+	void SpawnAramXpOrb(const KamataEngine::Vector3& position);
+	void TryFireAramProjectile();
+	void UpdateAramProjectiles();
+	void CheckAramSoloCollisions();
+	void DrawAramHud();
+	void DrawAramGameOver(bool gameClear = false);
 	void InitializeForestBackground();
 	void DrawForestBackground();
 	void DrawSummonMagicCircles();
@@ -133,9 +215,127 @@ private:
 	KamataEngine::Model* modelForestGrass_ = nullptr;
 	KamataEngine::Model* modelSummonMagicCircle_ = nullptr;
 	KamataEngine::Model* modelSkyDome_ = nullptr;
+	KamataEngine::Model* aramCubeModel_ = nullptr;
+	KamataEngine::Model* aramCoinModel_ = nullptr;
+	KamataEngine::Model* aramRockModel_ = nullptr;
+	KamataEngine::Model* aramProjectileModel_ = nullptr;
+	KamataEngine::Model* aramPlayerProjectileModel_ = nullptr;
+	KamataEngine::Model* aramSlimeProjectileModel_ = nullptr;
+	KamataEngine::WorldTransform aramAttackRangeTransform_;
+	KamataEngine::ObjectColor aramAttackRangeColor_;
+	KamataEngine::Vector3 aramSkillVisualPosition_{};
+	float aramSkillVisualRadius_ = 0.0f;
+	float aramSkillVisualTimer_ = 0.0f;
+	int aramSkillVisualIndex_ = -1;
+	bool aramSkillPending_ = false;
+	KamataEngine::Vector3 aramSkillPendingTarget_{};
+	float aramSkillPendingRadius_ = 0.0f;
+	float aramSkillPendingTimer_ = 0.0f;
+	float aramSkillPendingDuration_ = 0.0f;
 	Skydome* skydome_ = nullptr;
 
 	std::vector<std::vector<KamataEngine::WorldTransform*>> worldTransformBlocks_;
+	std::vector<std::unique_ptr<KamataEngine::WorldTransform>> aramLaneTiles_;
+	std::vector<std::unique_ptr<AramXpOrb>> aramXpOrbs_;
+	std::vector<std::unique_ptr<AramProjectile>> aramProjectiles_;
+	std::vector<std::unique_ptr<AramBossProjectile>> aramBossProjectiles_;
+	std::vector<std::unique_ptr<AramObstacle>> aramObstacles_;
+	std::vector<std::unique_ptr<AramShopFloorTile>> aramShopFloorTiles_;
+	std::vector<AABB> aramObstacleBounds_;
+	TopDownFlowField aramEnemyFlowField_{};
+	int aramFlowTargetCellX_ = -1;
+	int aramFlowTargetCellZ_ = -1;
+	KamataEngine::WorldTransform aramShopkeeperTransform_;
+	KamataEngine::ObjectColor aramShopkeeperColor_;
+	float aramElapsedTime_ = 0.0f;
+	int aramLevel_ = 1;
+	int aramExperience_ = 0;
+	int aramExperienceToNext_ = 4;
+	int aramGold_ = 0;
+	int aramSkillUpgradeLevels_[3] = {};
+	int aramCooldownReductionLevel_ = 0;
+	int aramMaxHpUpgradeLevel_ = 0;
+	int aramMoveSpeedUpgradeLevel_ = 0;
+	int aramMoveSpeedSmallUpgradeLevel_ = 0;
+	float aramSkillCooldowns_[3] = {};
+	float aramNormalAttackCooldown_ = 0.0f;
+	int aramShopSelection_ = 0;
+	bool aramShopOpen_ = false;
+	bool aramShopCheckpointAvailable_ = false;
+	bool shopRestartRequested_ = false;
+	bool aramResumeFromShop_ = false;
+	int aramStageNumber_ = 1;
+	bool aramBossActive_ = false;
+	bool aramBossArenaWallsCreated_ = false;
+	int aramBossHp_ = 0;
+	static inline constexpr int kAramBossMaxHp = 270;
+	KamataEngine::WorldTransform aramBossTransform_;
+	KamataEngine::ObjectColor aramBossColor_;
+	KamataEngine::WorldTransform aramBossCoreTransform_;
+	KamataEngine::ObjectColor aramBossCoreColor_;
+	KamataEngine::WorldTransform aramBossRockTransform_;
+	KamataEngine::ObjectColor aramBossRockColor_;
+	bool aramBossRockFallActive_ = false;
+	float aramBossRockFallTimer_ = 0.0f;
+	int aramBossPatternIndex_ = -1;
+	int aramBossNextPatternIndex_ = 0;
+	float aramBossPatternCooldown_ = 2.0f;
+	float aramBossTelegraphTimer_ = 0.0f;
+	float aramBossTackleDashTimer_ = 0.0f;
+	int aramBossTacklesRemaining_ = 0;
+	int aramBossVolleyShotsRemaining_ = 0;
+	float aramBossVolleyTimer_ = 0.0f;
+	KamataEngine::Vector3 aramBossAttackTarget_{};
+	float aramBossClearTimer_ = 0.0f;
+	bool aramBossVictory_ = false;
+	int aramCheckpointStageNumber_ = 1;
+	float aramStageBannerTimer_ = 0.0f;
+	KamataEngine::Sprite* aramShopOverlaySprite_ = nullptr;
+	KamataEngine::Sprite* aramShopPanelSprite_ = nullptr;
+	KamataEngine::Sprite* aramShopCardSprites_[6] = {};
+	KamataEngine::Sprite* aramShopItemIconSprites_[6] = {};
+	KamataEngine::Sprite* aramShopItemNameSprites_[6] = {};
+	KamataEngine::Sprite* aramShopItemDescriptionSprites_[6] = {};
+	KamataEngine::Sprite* aramShopCoinSprite_ = nullptr;
+	KamataEngine::Sprite* aramShopPriceCoinSprites_[6] = {};
+	KamataEngine::Sprite* aramShopTitleSprite_ = nullptr;
+	KamataEngine::Sprite* aramShopOwnedLabelSprite_ = nullptr;
+	KamataEngine::Sprite* aramShopUpgradeLabelSprite_ = nullptr;
+	KamataEngine::Sprite* aramShopMaxLabelSprite_ = nullptr;
+	KamataEngine::Sprite* aramShopFullHpLabelSprite_ = nullptr;
+	KamataEngine::Sprite* aramShopHelpSprite_ = nullptr;
+	KamataEngine::Sprite* gameOverShadeSprite_ = nullptr;
+	KamataEngine::Sprite* gameOverPanelSprite_ = nullptr;
+	KamataEngine::Sprite* gameOverTitleSprite_ = nullptr;
+	KamataEngine::Sprite* gameClearTitleSprite_ = nullptr;
+	KamataEngine::Sprite* gameOverOptionSprites_[3] = {};
+	KamataEngine::Sprite* gameOverSelectionSprite_ = nullptr;
+	KamataEngine::Sprite* aramShopSelectionSprite_ = nullptr;
+	KamataEngine::Sprite* aramHudPanelSprite_ = nullptr;
+	KamataEngine::Sprite* aramShopArrowSprite_ = nullptr;
+	KamataEngine::Sprite* aramShopSpacePromptSprite_ = nullptr;
+	KamataEngine::Sprite* aramHudSkillSlotSprites_[3] = {};
+	KamataEngine::Sprite* aramHudSkillIconSprites_[3] = {};
+	KamataEngine::Sprite* aramHudSkillRechargeSprites_[3] = {};
+	KamataEngine::Sprite* aramHudSkillTooltipSprites_[3] = {};
+	KamataEngine::Sprite* aramEnemyCounterFrameSprite_ = nullptr;
+	KamataEngine::Sprite* aramEnemyCounterPanelSprite_ = nullptr;
+	KamataEngine::Sprite* aramEnemyCounterLabelSprite_ = nullptr;
+	KamataEngine::Sprite* aramEnemyCounterDigitSprites_[3] = {};
+	KamataEngine::Sprite* aramHudUpgradePips_[3][3] = {};
+	uint32_t aramUiFontTexture_ = 0;
+	std::vector<KamataEngine::Sprite*> aramUiTextSprites_;
+	std::size_t aramUiTextIndex_ = 0;
+	int aramStageEnemiesRemaining_ = 0;
+	int aramGateObstacleIndex_ = -1;
+	float aramGateAnimationTimer_ = 0.0f;
+	bool aramGateOpening_ = false;
+	bool aramGateOpen_ = false;
+	AramGateCinematicState aramGateCinematicState_ = AramGateCinematicState::kIdle;
+	float aramGateCameraTimer_ = 0.0f;
+	KamataEngine::Vector3 aramGateCameraStart_{};
+	KamataEngine::Vector3 aramGateCameraTarget_{};
+	KamataEngine::Vector3 aramGateReturnCameraPosition_{};
 	std::vector<std::unique_ptr<ForestBackgroundBlock>> forestBackgroundBlocks_;
 	std::list<std::unique_ptr<SummonMagicCircle>> summonMagicCircles_;
 	float forestBackgroundOriginCameraX_ = 0.0f;
@@ -210,16 +410,14 @@ private:
 	bool isPaused_ = false;
 	int pauseMenuSelection_ = 0;
 	KamataEngine::Sprite* pauseMenuSprites_[3] = {};
-	KamataEngine::Sprite* pauseHintSprite_ = nullptr;
-	KamataEngine::Sprite* attackHintSprite_ = nullptr;
-	KamataEngine::Sprite* evadeHintSprite_ = nullptr;
 	KamataEngine::Sprite* bossNameSprite_ = nullptr;
 	KamataEngine::Sprite* bossHpBarFrameSprite_ = nullptr;
 	KamataEngine::Sprite* bossHpBarFillSprite_ = nullptr;
 	KamataEngine::Sprite* dodgeCooldownFrameSprite_ = nullptr;
 	KamataEngine::Sprite* dodgeCooldownBackSprite_ = nullptr;
 	KamataEngine::Sprite* dodgeCooldownFillSprite_ = nullptr;
-	KamataEngine::Sprite* playerHpSprites_[Player::GetMaxHP()] = {};
+	static inline constexpr int kHudMaxHpIcons = 8;
+	KamataEngine::Sprite* playerHpSprites_[kHudMaxHpIcons] = {};
 	float elapsedGameplayTime_ = 0.0f;
 	int clearMenuSelection_ = 0;
 	KamataEngine::Sprite* clearMenuSprites_[2] = {};

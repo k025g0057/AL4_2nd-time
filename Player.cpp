@@ -20,6 +20,7 @@ void Player::Initialize(Model* model, Model* modelLeftLeg, Model* modelRightLeg,
 
 	camera_ = camera;
 	hp_ = kMaxHP;
+	maxHP_ = kMaxHP;
 	damageInvulnerabilityFrames_ = 0;
 	dodgeCooldownTimer_ = 0.0f;
 	isDead_ = false;
@@ -39,6 +40,7 @@ void Player::Initialize(Model* model, Model* modelLeftLeg, Model* modelRightLeg,
 
 	// 向き（回転）の設定
 	worldTransform_.rotation_.y = std::numbers::pi_v<float> / 2.0f;
+	targetRotationY_ = worldTransform_.rotation_.y;
 
 	// --- ここを修正：固定の数値 {1.5f, ...} ではなく position を使う ---
 	worldTransform_.translation_ = position;
@@ -59,6 +61,12 @@ void Player::Update() {
 
 	if (damageInvulnerabilityFrames_ > 0) {
 		--damageInvulnerabilityFrames_;
+	}
+	if (topDownNormalAttackFrames_ > 0) {
+		--topDownNormalAttackFrames_;
+	}
+	if (topDownSkillAnimationFrames_ > 0) {
+		--topDownSkillAnimationFrames_;
 	}
 
 	if (knockbackRequest_) {
@@ -113,55 +121,72 @@ void Player::Update() {
 }
 
 
+void Player::SetTopDownPosition(const Vector3& position) {
+	worldTransform_.translation_ = {position.x, topDownGroundY_, position.z};
+	velocity_ = {};
+	behavior_ = Behavior::kRoot;
+	behaviorRequest_ = Behavior::kUnknown;
+	controlsLocked_ = false;
+	UpdateWorldTransform(worldTransform_);
+	UpdateHammerTransform(worldTransform_);
+}
 
 void Player::Move() {
-	// --- 1. ジャンプ・重力処理 (スライドの if (onGround_) 形式) ---
-	if (onGround_) {
-		// 接地中：ジャンプ入力チェック
-		if (!controlsLocked_ && Input::GetInstance()->PushKey(DIK_W)) {
-			velocity_.y = kJumpSpeed;
-			onGround_ = false; // 空中へ
-		}
-	} else {
+	// Y軸は重力・接地判定に使い、W/Sで奥行き方向（Z軸）へ移動する。
+	if (!topDownGroundMode_ && !onGround_) {
 		// 空中：重力を加算
 		velocity_.y -= kGravity;
 	}
 
-	// --- 2. 移動入力処理 (左右移動) ---
-	if (!controlsLocked_ && (Input::GetInstance()->PushKey(DIK_D) || Input::GetInstance()->PushKey(DIK_A))) {
-
-
-		LR lastLR = lr_;
-		KamataEngine::Vector3 acceleration = {0.0f, 0.0f, 0.0f};
-
-		if (Input::GetInstance()->PushKey(DIK_D)) {
-			if (velocity_.x < 0.0f) {
-				velocity_.x *= (1.0f - kAttenuation);
-			}
-			acceleration.x += kMoveAcceleration;
-			lr_ = LR::kRight;
-		} else if (Input::GetInstance()->PushKey(DIK_A)) {
-			if (velocity_.x > 0.0f) {
-				velocity_.x *= (1.0f - kAttenuation);
-			}
-			acceleration.x -= kMoveAcceleration;
-			lr_ = LR::kLeft;
+	// A/Dで左右、W/Sで前後へ移動する。斜め入力も一定速度になるよう正規化する。
+	float inputX = 0.0f;
+	float inputZ = 0.0f;
+	if (!controlsLocked_) {
+		if (Input::GetInstance()->PushKey(DIK_D)) { inputX += 1.0f; }
+		if (Input::GetInstance()->PushKey(DIK_A)) { inputX -= 1.0f; }
+		if (Input::GetInstance()->PushKey(DIK_W)) { inputZ += 1.0f; }
+		if (Input::GetInstance()->PushKey(DIK_S)) { inputZ -= 1.0f; }
+	}
+	const float inputLength = std::sqrt(inputX * inputX + inputZ * inputZ);
+	if (inputLength > 1.0f) {
+		inputX /= inputLength;
+		inputZ /= inputLength;
+	}
+	if (inputLength > 0.0f) {
+		targetRotationY_ = std::atan2(inputX, inputZ);
+	}
+	if (topDownGroundMode_ && hasTopDownAimTarget_) {
+		const float aimX = topDownAimTarget_.x - worldTransform_.translation_.x;
+		const float aimZ = topDownAimTarget_.z - worldTransform_.translation_.z;
+		if (aimX * aimX + aimZ * aimZ > 0.0001f) {
+			targetRotationY_ = std::atan2(aimX, aimZ);
 		}
+	}
 
-		if (lastLR != lr_) {
-			turnTimer_ = 0.0f;
-			turnFirstRotationY_ = worldTransform_.rotation_.y;
-		}
-		velocity_.x += acceleration.x;
+	if (inputX > 0.0f) {
+		if (velocity_.x < 0.0f) { velocity_.x *= (1.0f - kAttenuation); }
+		lr_ = LR::kRight;
+	} else if (inputX < 0.0f) {
+		if (velocity_.x > 0.0f) { velocity_.x *= (1.0f - kAttenuation); }
+		lr_ = LR::kLeft;
 	} else {
 		velocity_.x *= (1.0f - kAttenuation);
 	}
+	velocity_.x += inputX * kMoveAcceleration;
+
+	if (inputZ == 0.0f) {
+		velocity_.z *= (1.0f - kAttenuation);
+	} else if (velocity_.z * inputZ < 0.0f) {
+		velocity_.z *= (1.0f - kAttenuation);
+	}
+	velocity_.z += inputZ * kMoveAcceleration;
 }
 
 void Player::Draw(Camera* camera) {
 	// モデルがセットされている場合のみ描画
 	if (model_) {
-		const bool isWalking = onGround_ && behavior_ == Behavior::kRoot && std::abs(velocity_.x) > 0.05f;
+		const bool isWalking = onGround_ && behavior_ == Behavior::kRoot &&
+			std::sqrt(velocity_.x * velocity_.x + velocity_.z * velocity_.z) > 0.05f;
 		if (isWalking) {
 			walkAnimationTime_ += 1.0f / 60.0f;
 		} else {
@@ -179,8 +204,102 @@ void Player::Draw(Camera* camera) {
 			worldTransformRender_.rotation_.z += std::sin(phase) * 0.1f;
 			legSwing = std::sin(phase) * 0.45f;
 		}
+		float skillProgress = 0.0f;
+		float skillHammerScale = 1.0f;
+		float skillHammerLift = 0.0f;
+		if (topDownSkillAnimationFrames_ > 0) {
+			const int totalAnimationFrames = topDownSkillAnimationIndex_ == 2 ? 132 : 96;
+			skillProgress = static_cast<float>(totalAnimationFrames - topDownSkillAnimationFrames_) /
+				static_cast<float>(totalAnimationFrames);
+			const float maxScale = topDownSkillAnimationIndex_ == 2 ? 3.6f : 2.7f;
+			if (skillProgress < 0.12f) {
+				const float raise = skillProgress / 0.12f;
+				const float easedRaise = raise * raise * (3.0f - 2.0f * raise);
+				skillHammerScale = maxScale * (0.82f + 0.18f * easedRaise);
+				skillHammerLift = 22.0f;
+			} else if (skillProgress < 0.6f) {
+				const float chargePulse = std::sin((skillProgress - 0.12f) / 0.48f * std::numbers::pi_v<float>);
+				skillHammerScale = maxScale * (1.0f + 0.035f * chargePulse);
+				skillHammerLift = 22.0f + 0.35f * chargePulse;
+			} else if (skillProgress < 0.75f) {
+				const float slam = (skillProgress - 0.6f) / 0.15f;
+				const float easedSlam = slam * slam * (3.0f - 2.0f * slam);
+				skillHammerScale = maxScale * (1.0f + 0.08f * easedSlam);
+				skillHammerLift = 22.0f * (1.0f - easedSlam);
+			} else if (skillProgress < 0.82f) {
+				const float impact = (skillProgress - 0.75f) / 0.07f;
+				const float impactPulse = std::sin(impact * std::numbers::pi_v<float>);
+				skillHammerScale = maxScale * (1.0f + 0.12f * impactPulse);
+				skillHammerLift = 0.0f;
+			} else {
+				const float fade = (skillProgress - 0.82f) / 0.18f;
+				const float easedFade = fade * fade * (3.0f - 2.0f * fade);
+				skillHammerScale = maxScale * (1.0f - easedFade) + 0.01f;
+			}
+			worldTransformRender_.rotation_.z += std::sin(skillProgress * std::numbers::pi_v<float>) *
+				(topDownSkillAnimationIndex_ == 2 ? 0.24f : 0.12f);
+		}
 		UpdateWorldTransform(worldTransformRender_);
 		UpdateHammerTransform(worldTransformRender_);
+		if (topDownNormalAttackFrames_ > 0 && topDownSkillAnimationFrames_ <= 0) {
+			const float progress = static_cast<float>(kNormalAttackAnimationFrames - topDownNormalAttackFrames_) /
+				static_cast<float>(kNormalAttackAnimationFrames);
+			const auto ease = [](float t) { t = std::clamp(t, 0.0f, 1.0f); return t * t * (3.0f - 2.0f * t); };
+			float swingAngle = 0.0f;
+			float lift = 0.0f;
+			if (progress < 0.30f) {
+				const float t = progress / 0.30f;
+				swingAngle = -0.85f * ease(t);
+				lift = 3.2f * ease(t);
+			} else if (progress < 0.43f) {
+				swingAngle = -0.85f;
+				lift = 3.2f;
+			} else if (progress < 0.63f) {
+				const float t = (progress - 0.43f) / 0.20f;
+				swingAngle = -0.85f + 1.75f * ease(t);
+				lift = 3.2f * (1.0f - ease(t));
+			} else {
+				const float t = (progress - 0.63f) / 0.37f;
+				swingAngle = 0.90f * (1.0f - ease(t));
+			}
+			worldTransformHammer_.rotation_.z += swingAngle;
+			worldTransformHammer_.translation_.y += lift;
+			UpdateWorldTransform(worldTransformHammer_);
+		}
+		if (topDownSkillAnimationFrames_ > 0) {
+			const Vector3 playerPosition = worldTransformRender_.translation_;
+			const float dx = topDownSkillTarget_.x - playerPosition.x;
+			const float dz = topDownSkillTarget_.z - playerPosition.z;
+			// 持ち手側（ローカル+Z）をクリック地点からプレイヤーへ向ける。
+			const float aimYaw = std::atan2(-dx, -dz);
+			const float fade = skillProgress <= 0.82f ? 0.0f : (skillProgress - 0.82f) / 0.18f;
+			const float targetBlend = fade * fade * (3.0f - 2.0f * fade);
+			worldTransformHammer_.scale_ = {
+				worldTransform_.scale_.x * skillHammerScale,
+				worldTransform_.scale_.y * skillHammerScale,
+				worldTransform_.scale_.z * skillHammerScale};
+			// 小さい打面を下へ向けた姿勢から、持ち手の長軸（ローカルZ）まわりに90度回す。
+			// OBJのハンマーはローカルX方向に頭が伸びているため、通常配置と同じ90度補正を加える。
+			worldTransformHammer_.rotation_ = {0.0f, aimYaw + std::numbers::pi_v<float> / 2.0f, std::numbers::pi_v<float> * 1.5f};
+			worldTransformHammer_.translation_ = {};
+			UpdateWorldTransform(worldTransformHammer_);
+			// ハンマーの原点ではなく、円形の打面そのものをクリック地点へ合わせる。
+			constexpr Vector3 kSmallFaceLocalCenter{0.0f, 0.93f, -0.64f};
+			const auto& hammerMatrix = worldTransformHammer_.matWorld_.m;
+			const Vector3 faceOffset{
+				kSmallFaceLocalCenter.x * hammerMatrix[0][0] + kSmallFaceLocalCenter.y * hammerMatrix[1][0] + kSmallFaceLocalCenter.z * hammerMatrix[2][0],
+				kSmallFaceLocalCenter.x * hammerMatrix[0][1] + kSmallFaceLocalCenter.y * hammerMatrix[1][1] + kSmallFaceLocalCenter.z * hammerMatrix[2][1],
+				kSmallFaceLocalCenter.x * hammerMatrix[0][2] + kSmallFaceLocalCenter.y * hammerMatrix[1][2] + kSmallFaceLocalCenter.z * hammerMatrix[2][2]};
+			const Vector3 desiredFaceCenter{
+				topDownSkillTarget_.x + (playerPosition.x - topDownSkillTarget_.x) * targetBlend,
+				topDownSkillTarget_.y,
+				topDownSkillTarget_.z + (playerPosition.z - topDownSkillTarget_.z) * targetBlend};
+			worldTransformHammer_.translation_ = {
+				desiredFaceCenter.x - faceOffset.x,
+				desiredFaceCenter.y - faceOffset.y + skillHammerLift,
+				desiredFaceCenter.z - faceOffset.z};
+			UpdateWorldTransform(worldTransformHammer_);
+		}
 
 		float alpha = 1.0f;
 		if (damageInvulnerabilityFrames_ > 0 && (damageInvulnerabilityFrames_ / 3) % 2 == 0) {
@@ -669,7 +788,7 @@ void Player::ApplyScrollPush() {
 	// 画面端より外へ出た分だけ速度を上げて追いつかせる。
 	const float outsideDistance = (kScrollPushScreenX - screenX) * viewDepth / projectionScaleX;
 	const float catchUpSpeed = std::min<float>(
-		kLimitVelocity,
+		kLimitVelocity * topDownMoveSpeedMultiplier_,
 		autoRunSpeed_ + outsideDistance * kScrollCatchUpRate);
 	scrollPushActive_ = velocity_.x < catchUpSpeed;
 	velocity_.x = std::max<float>(velocity_.x, catchUpSpeed);
@@ -686,7 +805,7 @@ void Player::BehaviorRootUpdate() {
 		PlayDodgeSound();
 		behaviorRequest_ = Behavior::kDodge;
 		dodgeCooldownTimer_ = kDodgeCooldownDuration;
-	} else if (!controlsLocked_ && Input::GetInstance()->TriggerKey(DIK_SPACE)) {
+	} else if (!topDownGroundMode_ && !controlsLocked_ && Input::GetInstance()->TriggerKey(DIK_SPACE)) {
 		// 地面にいる、または、空中だけどまだ一度も空中攻撃をしていない場合のみ発動
 		if (onGround_ || !hasAirAttacked_) {
 
@@ -705,6 +824,100 @@ void Player::BehaviorRootUpdate() {
 
 	SKIP_INPUT:
 	ApplyScrollPush();
+	if (topDownGroundMode_) {
+		// ARAM風マップの確認ではXZ平面を床として扱い、旧XYマップの衝突判定を通さない。
+		const float previousX = worldTransform_.translation_.x;
+		const float previousZ = worldTransform_.translation_.z;
+		worldTransform_.translation_.x += velocity_.x;
+		if (topDownObstacles_) {
+			for (const AABB& obstacle : *topDownObstacles_) {
+				const bool overlapsX = worldTransform_.translation_.x + kWidth * 0.5f > obstacle.min.x &&
+					worldTransform_.translation_.x - kWidth * 0.5f < obstacle.max.x;
+				const bool overlapsZ = previousZ + kWidth * 0.5f > obstacle.min.z &&
+					previousZ - kWidth * 0.5f < obstacle.max.z;
+				const bool overlapsY = topDownGroundY_ + kHeight * 0.5f > obstacle.min.y &&
+					topDownGroundY_ - kHeight * 0.5f < obstacle.max.y;
+				if (overlapsX && overlapsZ && overlapsY) {
+					worldTransform_.translation_.x = previousX;
+					velocity_.x = 0.0f;
+					break;
+				}
+			}
+		}
+		worldTransform_.translation_.z += velocity_.z;
+		if (topDownObstacles_) {
+			for (const AABB& obstacle : *topDownObstacles_) {
+				const bool overlapsX = worldTransform_.translation_.x + kWidth * 0.5f > obstacle.min.x &&
+					worldTransform_.translation_.x - kWidth * 0.5f < obstacle.max.x;
+				const bool overlapsZ = worldTransform_.translation_.z + kWidth * 0.5f > obstacle.min.z &&
+					worldTransform_.translation_.z - kWidth * 0.5f < obstacle.max.z;
+				const bool overlapsY = topDownGroundY_ + kHeight * 0.5f > obstacle.min.y &&
+					topDownGroundY_ - kHeight * 0.5f < obstacle.max.y;
+				if (overlapsX && overlapsZ && overlapsY) {
+					worldTransform_.translation_.z = previousZ;
+					velocity_.z = 0.0f;
+					break;
+				}
+			}
+		}
+		worldTransform_.translation_.y = topDownGroundY_;
+		velocity_.y = 0.0f;
+		onGround_ = true;
+
+		// 画面のごく端でのはみ出しだけを防ぐ。マップ端の停止は壁ブロックの当たり判定に任せる。
+		if (camera_) {
+			const float sinPitch = std::sin(camera_->rotation_.x);
+			const float cosPitch = std::cos(camera_->rotation_.x);
+			const float projectionScaleX = camera_->matProjection.m[0][0];
+			const float projectionScaleY = camera_->matProjection.m[1][1];
+			constexpr float kScreenLimitX = 0.98f;
+			constexpr float kScreenLimitY = 0.98f;
+			float deltaY = worldTransform_.translation_.y - camera_->translation_.y;
+			float deltaZ = worldTransform_.translation_.z - camera_->translation_.z;
+			float viewDepth = -sinPitch * deltaY + cosPitch * deltaZ;
+
+			if (viewDepth > 0.001f && projectionScaleY > 0.0f) {
+				const float viewY = cosPitch * deltaY + sinPitch * deltaZ;
+				const float screenY = viewY * projectionScaleY / viewDepth;
+				if (screenY < -kScreenLimitY || screenY > kScreenLimitY) {
+					const float targetScreenY = std::clamp(screenY, -kScreenLimitY, kScreenLimitY);
+					const float targetViewYOverDepth = targetScreenY / projectionScaleY;
+					const float cameraRelativeZ =
+						(targetViewYOverDepth * (-sinPitch * deltaY) - cosPitch * deltaY) /
+						(sinPitch - targetViewYOverDepth * cosPitch);
+					worldTransform_.translation_.z = camera_->translation_.z + cameraRelativeZ;
+					velocity_.z = 0.0f;
+				}
+			}
+
+			// 縦位置を直した後の奥行きで左右端を判定する。
+			deltaY = worldTransform_.translation_.y - camera_->translation_.y;
+			deltaZ = worldTransform_.translation_.z - camera_->translation_.z;
+			viewDepth = -sinPitch * deltaY + cosPitch * deltaZ;
+			if (viewDepth > 0.001f && projectionScaleX > 0.0f) {
+				const float screenX =
+					(worldTransform_.translation_.x - camera_->translation_.x) * projectionScaleX / viewDepth;
+				if (screenX < -kScreenLimitX || screenX > kScreenLimitX) {
+					const float targetScreenX = std::clamp(screenX, -kScreenLimitX, kScreenLimitX);
+					worldTransform_.translation_.x = camera_->translation_.x + targetScreenX * viewDepth / projectionScaleX;
+					velocity_.x = 0.0f;
+				}
+			}
+
+		}
+
+		const float angleDifference = std::remainder(targetRotationY_ - worldTransform_.rotation_.y, 2.0f * std::numbers::pi_v<float>);
+		if (std::abs(angleDifference) <= kTurnSpeed) {
+			worldTransform_.rotation_.y = targetRotationY_;
+		} else {
+			worldTransform_.rotation_.y += std::copysign(kTurnSpeed, angleDifference);
+		}
+		const float horizontalSpeedLimit = bossHitKnockback_ ? kBossHitKnockbackSpeed : kLimitVelocity * topDownMoveSpeedMultiplier_;
+		velocity_.x = std::clamp(velocity_.x, -horizontalSpeedLimit, horizontalSpeedLimit);
+		velocity_.z = std::clamp(velocity_.z, -horizontalSpeedLimit, horizontalSpeedLimit);
+		UpdateWorldTransform(worldTransform_);
+		return;
+	}
 
 	// 衝突情報を初期化
 	CollisionMapInfo collisionMapInfo;
@@ -724,24 +937,20 @@ void Player::BehaviorRootUpdate() {
 	// ⑤ 壁に接触している場合の応答を呼び出す
 	OnWallCollision(collisionMapInfo);
 
-	// --- 3. 滑らかな振り向き (Lerp) ---
-	if (turnTimer_ < 1.0f) {
-		turnTimer_ += kTurnSpeed;
-		if (turnTimer_ > 1.0f)
-			turnTimer_ = 1.0f;
-		float targetAngle = (lr_ == LR::kRight) ? (std::numbers::pi_v<float> / 2.0f) : (-std::numbers::pi_v<float> / 2.0f);
-		float diffAngle = targetAngle - turnFirstRotationY_;
-		if (diffAngle >= std::numbers::pi_v<float>) {
-			diffAngle -= 2.0f * std::numbers::pi_v<float>;
-		} else if (diffAngle < -std::numbers::pi_v<float>) {
-			diffAngle += 2.0f * std::numbers::pi_v<float>;
-		}
-		worldTransform_.rotation_.y = turnFirstRotationY_ + diffAngle * turnTimer_;
+	// 現在角度から目標角度までの最短差分を毎フレーム求め、270度回る逆回転を防ぐ。
+	const float angleDifference = std::remainder(
+		targetRotationY_ - worldTransform_.rotation_.y,
+		2.0f * std::numbers::pi_v<float>);
+	if (std::abs(angleDifference) <= kTurnSpeed) {
+		worldTransform_.rotation_.y = targetRotationY_;
+	} else {
+		worldTransform_.rotation_.y += std::copysign(kTurnSpeed, angleDifference);
 	}
 
 	// --- 4. 速度制限 ---
-	const float horizontalSpeedLimit = bossHitKnockback_ ? kBossHitKnockbackSpeed : kLimitVelocity;
+	const float horizontalSpeedLimit = bossHitKnockback_ ? kBossHitKnockbackSpeed : kLimitVelocity * topDownMoveSpeedMultiplier_;
 	velocity_.x = std::clamp(velocity_.x, -horizontalSpeedLimit, horizontalSpeedLimit);
+	velocity_.z = std::clamp(velocity_.z, -horizontalSpeedLimit, horizontalSpeedLimit);
 
 	// --- 7. 行列更新 ---
 	UpdateWorldTransform(worldTransform_);
@@ -751,6 +960,61 @@ void Player::BehaviorRootUpdate() {
 // 回避中は敵との判定をGameScene側で無効にするが、地形との衝突は維持する。
 void Player::BehaviorDodgeUpdate() {
 	++attackParameter_;
+	if (topDownGroundMode_) {
+		// 見下ろしアリーナでは、開始時の向きへ一定距離だけ転がって止まる。
+		constexpr uint32_t kRollDuration = 20;
+		constexpr float kRollDistance = 12.0f;
+		const float t = std::clamp(static_cast<float>(attackParameter_) / static_cast<float>(kRollDuration), 0.0f, 1.0f);
+		const float previousT = std::clamp(static_cast<float>(attackParameter_ - 1) / static_cast<float>(kRollDuration), 0.0f, 1.0f);
+		const auto ease = [](float value) { return value * value * (3.0f - 2.0f * value); };
+		const float frameDistance = (ease(t) - ease(previousT)) * kRollDistance;
+		const float yaw = worldTransform_.rotation_.y;
+		const float moveX = std::sin(yaw) * frameDistance;
+		const float moveZ = std::cos(yaw) * frameDistance;
+		const float previousX = worldTransform_.translation_.x;
+		const float previousZ = worldTransform_.translation_.z;
+		worldTransform_.translation_.x += moveX;
+		if (topDownObstacles_) {
+			for (const AABB& obstacle : *topDownObstacles_) {
+				const bool overlapsX = worldTransform_.translation_.x + kWidth * 0.5f > obstacle.min.x &&
+					worldTransform_.translation_.x - kWidth * 0.5f < obstacle.max.x;
+				const bool overlapsZ = previousZ + kWidth * 0.5f > obstacle.min.z && previousZ - kWidth * 0.5f < obstacle.max.z;
+				const bool overlapsY = topDownGroundY_ + kHeight * 0.5f > obstacle.min.y &&
+					topDownGroundY_ - kHeight * 0.5f < obstacle.max.y;
+				if (overlapsX && overlapsZ && overlapsY) {
+					worldTransform_.translation_.x = previousX;
+					break;
+				}
+			}
+		}
+		worldTransform_.translation_.z += moveZ;
+		if (topDownObstacles_) {
+			for (const AABB& obstacle : *topDownObstacles_) {
+				const bool overlapsX = worldTransform_.translation_.x + kWidth * 0.5f > obstacle.min.x &&
+					worldTransform_.translation_.x - kWidth * 0.5f < obstacle.max.x;
+				const bool overlapsZ = worldTransform_.translation_.z + kWidth * 0.5f > obstacle.min.z &&
+					worldTransform_.translation_.z - kWidth * 0.5f < obstacle.max.z;
+				const bool overlapsY = topDownGroundY_ + kHeight * 0.5f > obstacle.min.y &&
+					topDownGroundY_ - kHeight * 0.5f < obstacle.max.y;
+				if (overlapsX && overlapsZ && overlapsY) {
+					worldTransform_.translation_.z = previousZ;
+					break;
+				}
+			}
+		}
+		worldTransform_.translation_.y = topDownGroundY_;
+		worldTransform_.scale_ = {5.0f, 5.0f, 5.0f};
+		worldTransform_.rotation_.x = t * 2.0f * std::numbers::pi_v<float>;
+		velocity_ = {};
+		if (attackParameter_ >= kRollDuration) {
+			worldTransform_.rotation_.x = 0.0f;
+			behaviorRequest_ = Behavior::kRoot;
+		}
+		UpdateWorldTransform(worldTransform_);
+		UpdateHammerTransform(worldTransform_);
+		return;
+	}
+
 	velocity_ = {0.0f, 0.0f, 0.0f};
 	if (!onGround_) {
 		velocity_.y -= kGravity;
@@ -761,7 +1025,6 @@ void Player::BehaviorDodgeUpdate() {
 	const float squashT = (std::min)(1.0f, static_cast<float>(attackParameter_) / 4.0f);
 	worldTransform_.scale_.z = Easing::EaseOut(1.5f, 5.0f, squashT);
 	worldTransform_.scale_.y = Easing::EaseOut(8.0f, 5.0f, squashT);
-
 	ApplyScrollPush();
 	CollisionMapInfo collisionMapInfo;
 	collisionMapInfo.velocity = velocity_;
@@ -781,7 +1044,13 @@ void Player::BehaviorDodgeUpdate() {
 void Player::BehaviorSpinAttackUpdate() {
 	++attackParameter_;
 	velocity_.x = 0.0f;
-	if (!onGround_) {
+	velocity_.z = 0.0f;
+	if (topDownGroundMode_) {
+		// 攻撃中はXZ床の高さを維持し、移動入力の慣性も残さない。
+		worldTransform_.translation_.y = topDownGroundY_;
+		velocity_.y = 0.0f;
+		onGround_ = true;
+	} else if (!onGround_) {
 		velocity_.y -= kGravity;
 	} else {
 		velocity_.y = 0.0f;
@@ -812,6 +1081,11 @@ void Player::BehaviorSpinAttackUpdate() {
 		hammerHitActive_ = false;
 		behaviorRequest_ = Behavior::kRoot;
 	}
+	if (topDownGroundMode_) {
+		UpdateWorldTransform(worldTransform_);
+		UpdateHammerTransform(worldTransform_);
+		return;
+	}
 
 	ApplyScrollPush();
 	CollisionMapInfo collisionMapInfo;
@@ -836,12 +1110,18 @@ void Player::BehaviorRootInitialize() {
 void Player::BehaviorDodgeInitialize() {
 	attackParameter_ = 0;
 	velocity_ = {0.0f, 0.0f, 0.0f};
+	if (topDownGroundMode_) {
+		worldTransform_.scale_ = {5.0f, 5.0f, 5.0f};
+		worldTransform_.rotation_.x = 0.0f;
+		return;
+	}
 	worldTransform_.scale_ = {5.0f, 8.0f, 1.5f};
 }
 
 void Player::BehaviorSpinAttackInitialize() {
 	attackParameter_ = 0;
 	velocity_.x = 0.0f;
+	velocity_.z = 0.0f;
 	spinStartRotationZ_ = worldTransform_.rotation_.z;
 	hammerAngle_ = 0.0f;
 	hammerHitActive_ = false;
@@ -904,6 +1184,17 @@ void Player::UpdateHammerTransform(const WorldTransform& rootTransform) {
 			hammerAttackAabb_.max.z = (std::max)(hammerAttackAabb_.max.z, worldCorner.z);
 		}
 	}
+	if (topDownGroundMode_) {
+		const float reach = 3.8f + topDownAttackReachBonus_;
+		const Vector3 center = {
+			rootTransform.translation_.x + std::sin(yaw) * reach,
+			rootTransform.translation_.y,
+			rootTransform.translation_.z + std::cos(yaw) * reach};
+		constexpr float kAttackRadius = 2.25f;
+		hammerAttackAabb_.min = {center.x - kAttackRadius, center.y - 2.0f, center.z - kAttackRadius};
+		hammerAttackAabb_.max = {center.x + kAttackRadius, center.y + 2.0f, center.z + kAttackRadius};
+		return;
+	}
 
 	// 敵との接触より先にハンマーが届くよう、頭部判定を向いている方向へ延長する。
 	constexpr float kForwardAttackReach = 3.0f;
@@ -930,6 +1221,7 @@ void Player::BehaviorKnockbackInitialize() {
 	} else {
 		worldTransform_.rotation_.y = -std::numbers::pi_v<float> / 2.0f;
 	}
+	targetRotationY_ = worldTransform_.rotation_.y;
 	worldTransform_.rotation_.z = spinStartRotationZ_;
 
 	// ボスに攻撃を当てた場合は、向きに関係なく画面左端まで飛ばす。
@@ -941,7 +1233,7 @@ void Player::BehaviorKnockbackInitialize() {
 	}
 
 	// 👑【重要】向いている方向の「真後ろ」へ強い初速を与える！
-	float knockbackSpeed = 1.2f; // 吹き飛ぶ強さ（好みに合わせて調整してください。4.0fは速すぎたため少し抑えています）
+	float knockbackSpeed = 1.2f; // 吹き飛ぶ強さ
 
 	if (lr_ == LR::kRight) {
 		velocity_.x = -knockbackSpeed; // 右を向いていたら「左」へ飛ばされる

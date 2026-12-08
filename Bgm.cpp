@@ -21,7 +21,7 @@ void StartTitleBgm() {
 		titleBgmSoundHandle = audio->LoadWave("ui_sounds/title_bgm.wav");
 		titleBgmSoundLoaded = true;
 	}
-	titleBgmVoiceHandle = audio->PlayWave(titleBgmSoundHandle, true, 0.55f);
+	titleBgmVoiceHandle = audio->PlayWave(titleBgmSoundHandle, true, 0.35f);
 	titleBgmVoiceActive = true;
 }
 
@@ -41,7 +41,7 @@ void StartGameBgm() {
 		gameBgmSoundHandle = audio->LoadWave("ui_sounds/game_bgm.wav");
 		gameBgmSoundLoaded = true;
 	}
-	gameBgmVoiceHandle = audio->PlayWave(gameBgmSoundHandle, true, 0.55f);
+	gameBgmVoiceHandle = audio->PlayWave(gameBgmSoundHandle, true, 0.35f);
 	gameBgmVoiceActive = true;
 }
 

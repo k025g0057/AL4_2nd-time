@@ -1,5 +1,6 @@
 #pragma once
 #include "KamataEngine.h"
+#include <vector>
 
 class MapChipField;
 #include "Collision.h"
@@ -9,6 +10,16 @@ using namespace KamataEngine;
 
 class Player;
 class GameScene;
+
+struct TopDownFlowField {
+	int width = 0;
+	int height = 0;
+	float originX = 0.0f;
+	float originZ = 0.0f;
+	float cellSize = 1.0f;
+	std::vector<Vector2> directions;
+};
+
 class Enemy {
 public:
 
@@ -43,14 +54,70 @@ public:
 	AABB GetAABB();
 
 	void OnCollision(const Player* player);
+	bool OnProjectileHit(int damage = 1);
 
 	bool IsDead() const { return isDead_; }
+	bool IsDying() const { return behavior_ == Behavior::kDeath || behaviorRequest_ == Behavior::kDeath; }
+	bool IsTopDownAttackTelegraph() const { return topDownAttackTelegraph_; }
+	bool IsTopDownAttackDashing() const { return topDownAttackDashing_; }
+	Vector2 GetTopDownAttackDirection() const { return topDownAttackDirection_; }
+	float GetTopDownAttackRange() const { return topDownAttackRange_; }
+	bool ConsumeTopDownProjectileShot(Vector2& direction) {
+		if (!topDownProjectileShotRequested_) {
+			return false;
+		}
+		topDownProjectileShotRequested_ = false;
+		direction = topDownAttackDirection_;
+		return true;
+	}
 
 	// 👑【追加】コリジョン無効フラグを取得するゲッター関数
 	bool IsCollisionDisabled() const { return isCollisionDisabled_; }
 
 	void SetGameScene(GameScene* gameScene);
 	void SetScale(float scale);
+	void SetTopDownObstacles(const std::vector<AABB>* obstacles) { topDownObstacles_ = obstacles; }
+	void SetTopDownFlowField(const TopDownFlowField* flowField) { topDownFlowField_ = flowField; }
+	void SetTopDownChaseTarget(Player* target, float groundY) {
+		topDownTarget_ = target;
+		topDownGroundY_ = groundY;
+		topDownChaseEnabled_ = true;
+		worldTransform_.translation_.y = groundY;
+	}
+	// Stage 2 variants: 0=normal, 1=fast, 2=heavy.
+	void SetTopDownArchetype(int archetype) {
+		topDownArchetype_ = archetype;
+		hitPoints_ = (archetype == 2) ? 15 : 3;
+		topDownUsesProjectileAttack_ = false;
+		if (archetype == 1) {
+			topDownTint_ = {0.48f, 0.82f, 1.0f, 1.0f};
+			topDownMoveSpeedMultiplier_ = 1.55f;
+			topDownAttackCooldownDurationFrames_ = 112;
+			topDownTackleSpeed_ = 0.36f;
+			topDownAttackRange_ = 15.0f;
+			topDownTelegraphDurationFrames_ = 34;
+			SetScale(2.55f);
+		} else if (archetype == 2) {
+			topDownTint_ = {1.0f, 0.56f, 0.40f, 1.0f};
+			topDownMoveSpeedMultiplier_ = 0.95f;
+			topDownAttackCooldownDurationFrames_ = 140;
+			topDownTackleSpeed_ = 0.62f;
+			topDownAttackRange_ = 36.0f;
+			topDownTelegraphDurationFrames_ = 48;
+			topDownUsesProjectileAttack_ = true;
+			SetScale(4.25f);
+		} else {
+			topDownTint_ = {1.0f, 1.0f, 1.0f, 1.0f};
+			topDownMoveSpeedMultiplier_ = 1.0f;
+			topDownAttackCooldownDurationFrames_ = 150;
+			topDownTackleSpeed_ = 0.42f;
+			topDownAttackRange_ = 12.0f;
+			topDownTelegraphDurationFrames_ = 42;
+			topDownUsesProjectileAttack_ = false;
+			SetScale(3.0f);
+		}
+		topDownAttackCooldownFrames_ = topDownAttackCooldownDurationFrames_ / 2;
+	}
 	void SetGroundWalkingMapChipField(MapChipField* mapChipField, float modelBottomOffset) {
 		groundMapChipField_ = mapChipField;
 		groundModelBottomOffset_ = modelBottomOffset;
@@ -124,4 +191,27 @@ private:
 	bool screenBossBodyMotionEnabled_ = true;
 	bool isScreenBossIntroMode_ = false;
 	bool isScreenBossRoaring_ = false;
+	Player* topDownTarget_ = nullptr;
+	float topDownGroundY_ = 0.0f;
+	bool topDownChaseEnabled_ = false;
+	const std::vector<AABB>* topDownObstacles_ = nullptr;
+	const TopDownFlowField* topDownFlowField_ = nullptr;
+	bool topDownAttackTelegraph_ = false;
+	int topDownAttackTimerFrames_ = 0;
+	int topDownAttackCooldownFrames_ = 50;
+	int topDownAttackCooldownDurationFrames_ = 150;
+	int topDownTelegraphDurationFrames_ = 42;
+	bool topDownAttackDashing_ = false;
+	int topDownAttackDashFrames_ = 0;
+	Vector2 topDownAttackDirection_{};
+	bool topDownUsesProjectileAttack_ = false;
+	bool topDownProjectileShotRequested_ = false;
+	float topDownAttackRange_ = 12.0f;
+	float topDownMoveSpeedMultiplier_ = 1.0f;
+	float topDownTackleSpeed_ = 0.42f;
+	int topDownArchetype_ = 0;
+	int hitPoints_ = 1;
+	Vector4 topDownTint_{1.0f, 1.0f, 1.0f, 1.0f};
+
+
 };

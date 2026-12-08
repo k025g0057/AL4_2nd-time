@@ -1,10 +1,12 @@
 #include "Enemy.h"
 #include <numbers>
 #include <algorithm> 
+#include <cmath>
 #include "Math.h"
 #include "Player.h"
 #include "GameScene.h"
 #include "MapChipField.h"
+
 
 void Enemy::Initialize(Model* model, Camera* camera, const Vector3& position) {
 	// モデルとカメラを保持
@@ -80,6 +82,126 @@ void Enemy::Update() {
 			worldTransform_.translation_.y = camera_->translation_.y + screenBossY_ * viewDepth / projectionScaleY;
 		}
 		UpdateWorldTransform(worldTransform_);
+		return;
+	}
+	if (topDownChaseEnabled_ && behavior_ != Behavior::kDeath && behaviorRequest_ != Behavior::kDeath) {
+		if (topDownTarget_) {
+			walkTimer_ += 1.0f / 60.0f;
+			const Vector3 targetPosition = topDownTarget_->GetWorldPosition();
+			const float dxToPlayer = targetPosition.x - worldTransform_.translation_.x;
+			const float dzToPlayer = targetPosition.z - worldTransform_.translation_.z;
+			const float distanceToPlayer = std::sqrt(dxToPlayer * dxToPlayer + dzToPlayer * dzToPlayer);
+			if (topDownAttackCooldownFrames_ > 0) {
+				--topDownAttackCooldownFrames_;
+			}
+			if (topDownAttackTelegraph_) {
+				if (topDownAttackTimerFrames_ > 0) {
+					--topDownAttackTimerFrames_;
+				}
+				if (topDownAttackTimerFrames_ <= 0) {
+					topDownAttackTelegraph_ = false;
+					topDownAttackCooldownFrames_ = topDownAttackCooldownDurationFrames_;
+					if (topDownUsesProjectileAttack_) {
+						topDownProjectileShotRequested_ = true;
+					} else {
+						topDownAttackDashing_ = true;
+						topDownAttackDashFrames_ = 18;
+					}
+				}
+			}
+			if (!topDownAttackTelegraph_ && !topDownAttackDashing_ && topDownAttackCooldownFrames_ == 0 &&
+				distanceToPlayer <= topDownAttackRange_) {
+				topDownAttackTelegraph_ = true;
+				topDownAttackTimerFrames_ = topDownTelegraphDurationFrames_;
+				if (distanceToPlayer > 0.001f) {
+					topDownAttackDirection_ = {dxToPlayer / distanceToPlayer, dzToPlayer / distanceToPlayer};
+				}
+			}
+			if (topDownAttackDashing_) {
+				// 予告中に固定した方向へ短時間だけ直進し、障害物に当たったら止める。
+				const float moveX = topDownAttackDirection_.x * topDownTackleSpeed_;
+				const float moveZ = topDownAttackDirection_.y * topDownTackleSpeed_;
+				bool blocked = false;
+				const float previousX = worldTransform_.translation_.x;
+				worldTransform_.translation_.x += moveX;
+				if (topDownObstacles_) {
+					for (const AABB& obstacle : *topDownObstacles_) {
+						if (IsCollision(GetAABB(), obstacle)) {
+							worldTransform_.translation_.x = previousX;
+							blocked = true;
+							break;
+						}
+					}
+				}
+				const float previousZ = worldTransform_.translation_.z;
+				worldTransform_.translation_.z += moveZ;
+				if (topDownObstacles_) {
+					for (const AABB& obstacle : *topDownObstacles_) {
+						if (IsCollision(GetAABB(), obstacle)) {
+							worldTransform_.translation_.z = previousZ;
+							blocked = true;
+							break;
+						}
+					}
+				}
+				worldTransform_.rotation_.y = std::atan2(moveX, moveZ);
+				if (blocked || --topDownAttackDashFrames_ <= 0) {
+					topDownAttackDashing_ = false;
+				}
+			} else if (!topDownAttackTelegraph_) {
+			Vector2 chaseDirection{};
+			bool hasFlowFieldCell = false;
+			if (topDownFlowField_ && topDownFlowField_->width > 0 && topDownFlowField_->height > 0 && topDownFlowField_->cellSize > 0.0f) {
+				const int cellX = static_cast<int>(std::floor((worldTransform_.translation_.x - topDownFlowField_->originX) / topDownFlowField_->cellSize));
+				const int cellZ = static_cast<int>(std::floor((worldTransform_.translation_.z - topDownFlowField_->originZ) / topDownFlowField_->cellSize));
+				if (cellX >= 0 && cellX < topDownFlowField_->width && cellZ >= 0 && cellZ < topDownFlowField_->height) {
+					const size_t flowIndex = static_cast<size_t>(cellZ) * static_cast<size_t>(topDownFlowField_->width) + static_cast<size_t>(cellX);
+					if (flowIndex < topDownFlowField_->directions.size()) {
+						chaseDirection = topDownFlowField_->directions[flowIndex];
+						hasFlowFieldCell = std::isfinite(chaseDirection.x) && std::isfinite(chaseDirection.y);
+					}
+				}
+			}
+			// 距離フィールドが使えない場合も、従来の直進追跡に戻して停止を避ける。
+			if (!hasFlowFieldCell) {
+				const float dx = targetPosition.x - worldTransform_.translation_.x;
+				const float dz = targetPosition.z - worldTransform_.translation_.z;
+				const float distance = std::sqrt(dx * dx + dz * dz);
+				if (distance > 0.001f) {
+					chaseDirection = {dx / distance, dz / distance};
+				}
+			}
+			if (std::abs(chaseDirection.x) + std::abs(chaseDirection.y) > 0.001f) {
+				constexpr float kChaseSpeed = 0.10f;
+				const float moveX = chaseDirection.x * kChaseSpeed * topDownMoveSpeedMultiplier_;
+				const float moveZ = chaseDirection.y * kChaseSpeed * topDownMoveSpeedMultiplier_;
+				const float previousX = worldTransform_.translation_.x;
+				worldTransform_.translation_.x += moveX;
+				if (topDownObstacles_) {
+					for (const AABB& obstacle : *topDownObstacles_) {
+						if (IsCollision(GetAABB(), obstacle)) {
+							worldTransform_.translation_.x = previousX;
+							break;
+						}
+					}
+				}
+				const float previousZ = worldTransform_.translation_.z;
+				worldTransform_.translation_.z += moveZ;
+				if (topDownObstacles_) {
+					for (const AABB& obstacle : *topDownObstacles_) {
+						if (IsCollision(GetAABB(), obstacle)) {
+							worldTransform_.translation_.z = previousZ;
+							break;
+						}
+					}
+				}
+				worldTransform_.rotation_.y = std::atan2(moveX, moveZ);
+			}
+			}
+			worldTransform_.translation_.y = topDownGroundY_;
+			worldTransform_.rotation_.x = std::sin(walkTimer_ * 8.0f) * 0.08f;
+			UpdateWorldTransform(worldTransform_);
+		}
 		return;
 	}
 
@@ -210,23 +332,29 @@ void Enemy::BehaviorDeathUpdate() {
 #pragma endregion
 
 void Enemy::Draw(Camera* camera) {
-	// 被弾中は点滅し、通常敵の死亡中はつぶれながらフェードアウトする。
-	if (model_) {
-		float alpha = 1.0f;
-		if (isHurtAnimating_) {
-			const uint32_t animationFrame = static_cast<uint32_t>(hurtTimer_ * 60.0f);
-			alpha = (animationFrame / 3) % 2 == 0 ? 0.25f : 1.0f;
-		} else if (behavior_ == Behavior::kDeath) {
-			if (isScreenBoss_) {
-				alpha = (deathTimer_ / 3) % 2 == 0 ? 0.25f : 1.0f;
-			} else {
-				const float progress = std::clamp(static_cast<float>(deathTimer_) / 30.0f, 0.0f, 1.0f);
-				alpha = 1.0f - std::clamp((progress - 0.55f) / 0.45f, 0.0f, 1.0f);
+	// シーン切替直後など、モデルまたはカメラがまだ用意されていない場合は描画を飛ばす。
+	if (!model_ || !camera) {
+		return;
+	}
+	for (int row = 0; row < 4; ++row) {
+		for (int column = 0; column < 4; ++column) {
+			if (!std::isfinite(worldTransform_.matWorld_.m[row][column])) {
+				return;
 			}
 		}
-		objectColor_.SetColor({1.0f, 1.0f, 1.0f, alpha});
-		model_->Draw(worldTransform_, *camera, &objectColor_);
 	}
+	// 被弾時の点滅は行わず、死亡中だけフェードアウトする。
+	float alpha = 1.0f;
+	if (behavior_ == Behavior::kDeath) {
+		if (isScreenBoss_) {
+			alpha = (deathTimer_ / 3) % 2 == 0 ? 0.25f : 1.0f;
+		} else {
+			const float progress = std::clamp(static_cast<float>(deathTimer_) / 30.0f, 0.0f, 1.0f);
+			alpha = 1.0f - std::clamp((progress - 0.55f) / 0.45f, 0.0f, 1.0f);
+		}
+	}
+	objectColor_.SetColor({topDownTint_.x, topDownTint_.y, topDownTint_.z, alpha});
+	model_->Draw(worldTransform_, *camera, &objectColor_);
 }
 AABB Enemy::GetAABB() {
 	// プレイヤーの現在の中心座標を取得
@@ -238,8 +366,8 @@ AABB Enemy::GetAABB() {
 	// 💡 キャラクターの「横幅」を 2.0f、「縦幅」を 2.0f と仮定して計算しています。
 	// 当たり判定の箱を大きくしたり小さくしたりしたい場合は、この「2.0f」の数値を調整してください。
 	// ボスは通常敵の2倍のモデルスケールなので、当たり判定も幅・高さを2倍にする。
-	float width = isScreenBoss_ ? 4.0f : 2.0f;  // 横幅
-	float height = isScreenBoss_ ? 4.0f : 2.0f; // 縦幅
+	float width = isScreenBoss_ ? 4.0f : (topDownChaseEnabled_ ? (std::max)(1.5f, worldTransform_.scale_.x * 0.67f) : 2.0f);  // 横幅
+	float height = isScreenBoss_ ? 4.0f : (topDownChaseEnabled_ ? (std::max)(1.5f, worldTransform_.scale_.y * 0.67f) : 2.0f); // 縦幅
 
 	// ボスだけ下端を1ワールド単位下げ、下側からの接触も判定する。
 	const float kHitboxDownwardExtension = isScreenBoss_ ? 1.0f : 0.0f;
@@ -265,6 +393,19 @@ void Enemy::OnCollision(const Player* player) {
 			gameScene_->CreateHitEffectAtContact(player->GetWorldPosition(), GetAABB());
 		}
 	}
+}
+
+bool Enemy::OnProjectileHit(int damage) {
+	if (IsDying()) {
+		return false;
+	}
+	hitPoints_ -= (std::max)(damage, 1);
+	if (hitPoints_ > 0) {
+		StartHurtAnimation();
+		return false;
+	}
+	StartDeathAnimation();
+	return true;
 }
 
 Vector3 Enemy::GetWorldPosition() {

@@ -158,11 +158,11 @@ void MapChipField::EnsureGeneratedThrough(uint32_t xIndex) {
 }
 
 MapChipType MapChipField::GetMapChipTypeByIndex(uint32_t xIndex, uint32_t yIndex) {
-	// y方向と、負座標からの符号なし整数アンダーフローを範囲外として扱う。
-	if (yIndex >= kNumBlockVertical || xIndex > static_cast<uint32_t>(std::numeric_limits<int32_t>::max())) {
+	// CSVに読み込まれた範囲外は空白として扱い、新しい列を自動生成しない。
+	if (yIndex >= kNumBlockVertical || xIndex >= GetGeneratedColumnCount() ||
+		xIndex > static_cast<uint32_t>(std::numeric_limits<int32_t>::max())) {
 		return MapChipType::kBlank;
 	}
-	EnsureGeneratedThrough(xIndex);
 	return mapChipData_.data[yIndex][xIndex].type;
 }
 
